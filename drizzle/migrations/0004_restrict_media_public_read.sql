@@ -1,0 +1,1 @@
+DROP POLICY IF EXISTS "media read public tracks" ON storage.objects;

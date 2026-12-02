@@ -1,3 +1,4 @@
+import { signMediaUrls } from "@/lib/media-urls.functions";
 import lchaimLogo from "@/assets/lchaim-logo.png";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -302,13 +303,14 @@ function Index() {
       setArtistAvatars(avMap);
 
       // resign URLs for any private storage tracks
+      const trackPaths = (tRows ?? []).map((t: any) => t.storage_path).filter(Boolean) as string[];
+      const signedMap = trackPaths.length
+        ? await signMediaUrls({ data: { paths: trackPaths, ttl: SIGNED_URL_TTL } }).catch(() => ({} as Record<string, string>))
+        : ({} as Record<string, string>);
       const refreshed = await Promise.all(
         (tRows ?? []).map(async (t: any) => {
           let src = t.src as string;
-          if (t.storage_path) {
-            const { data } = await supabase.storage.from("media").createSignedUrl(t.storage_path, SIGNED_URL_TTL);
-            if (data?.signedUrl) src = data.signedUrl;
-          }
+          if (t.storage_path && signedMap[t.storage_path]) src = signedMap[t.storage_path]!;
           return {
             id: t.id, song: t.song, artist: t.artist, album: t.album,
             cover: t.cover ?? `https://picsum.photos/seed/${encodeURIComponent(t.song)}/600/600`,
@@ -641,8 +643,8 @@ function Index() {
       }
       let src = "";
       if (pt.storage_path) {
-        const { data } = await supabase.storage.from("media").createSignedUrl(pt.storage_path, SIGNED_URL_TTL);
-        src = data?.signedUrl ?? "";
+        const m = await signMediaUrls({ data: { paths: [pt.storage_path], ttl: SIGNED_URL_TTL } }).catch(() => ({} as Record<string, string>));
+        src = m[pt.storage_path] ?? "";
       }
       const { data: row, error } = await supabase
         .from("tracks")
@@ -1096,10 +1098,8 @@ function Index() {
       let url = t.src;
       const filename = `${t.song}.${t.kind === "video" ? "mp4" : "mp3"}`;
       if (t.storage_path) {
-        const { data } = await supabase.storage.from("media").createSignedUrl(
-          t.storage_path, 60 * 10, { download: filename }
-        );
-        if (data?.signedUrl) url = data.signedUrl;
+        const m = await signMediaUrls({ data: { paths: [t.storage_path], ttl: 600, download: filename } });
+        if (m[t.storage_path]) url = m[t.storage_path]!;
       }
       const a = document.createElement("a");
       a.href = url; a.download = filename; a.rel = "noopener";
