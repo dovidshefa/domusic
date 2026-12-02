@@ -20,6 +20,7 @@ export type Database = {
           id: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -41,6 +42,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           avatar_url?: string | null
           created_at?: string
@@ -66,6 +68,7 @@ export type Database = {
           position: number
           track_id: string
         }
+        ComputedFields: never
         Insert: {
           added_at?: string
           playlist_id: string
@@ -103,6 +106,7 @@ export type Database = {
           name: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           cover_url?: string | null
           created_at?: string
@@ -127,6 +131,7 @@ export type Database = {
           id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           avatar_url?: string | null
           created_at?: string
@@ -151,6 +156,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           lyrics?: string
           synced?: boolean
@@ -186,6 +192,7 @@ export type Database = {
           storage_path: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           album?: string
           artist?: string
@@ -239,6 +246,7 @@ export type Database = {
           role: Database["public"]["Enums"]["app_role"]
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -259,7 +267,7 @@ export type Database = {
     }
     Functions: {
       admin_list_members: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           avatar_url: string
           display_name: string
@@ -330,7 +338,7 @@ export type Database = {
         Returns: boolean
       }
       public_track_genres: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           genre: string
           track_count: number
