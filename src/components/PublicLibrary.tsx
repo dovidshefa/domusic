@@ -174,6 +174,7 @@ export function PublicLibrary(props: {
   onAdd: (pt: PublicTrack, opts?: { play?: boolean }) => Promise<void>;
   onAddToPlaylist: (playlistId: string, pt: PublicTrack) => Promise<void>;
   onAddManyToPlaylist?: (playlistId: string, pts: PublicTrack[]) => Promise<void>;
+  onAddManyMine?: (pts: PublicTrack[]) => Promise<void>;
   onCreatePlaylist: () => void;
   fixedKind?: "audio" | "video";
   title?: string;
@@ -274,6 +275,26 @@ export function PublicLibrary(props: {
     }
     return seen;
   }, [shelves, rows]);
+
+  const addManyMine = async (pts: PublicTrack[]) => {
+    if (!props.onAddManyMine || pts.length === 0) return;
+    setBulkBusy(true);
+    try { await props.onAddManyMine(pts); await loadShelves(); setSelected([]); } finally { setBulkBusy(false); }
+  };
+
+  const addAllMine = async () => {
+    setBulkBusy(true);
+    const all: PublicTrack[] = [];
+    try {
+      for (let off = 0; ; off += 200) {
+        const { data } = await supabase.rpc("browse_public_tracks_v2", { _search: "", _kind: kind, _genre: "all", _sort: "recent", _limit: 200, _offset: off });
+        const list = (data ?? []) as PublicTrack[];
+        all.push(...list);
+        if (list.length < 200) break;
+      }
+    } finally { setBulkBusy(false); }
+    await addManyMine(all.filter((t) => !savedSourceIds.has(t.id)));
+  };
 
   const addSelectedToPlaylist = async (playlistId: string) => {
     const ordered = [...visible.keys()].filter((id) => selected.includes(id)).map((id) => visible.get(id)!);
@@ -383,6 +404,12 @@ export function PublicLibrary(props: {
               className="rounded-full border border-border bg-secondary/60 px-3.5 py-2 text-[11px] font-semibold focus:outline-none">
               {SORTS.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
             </select>
+            {props.onAddManyMine && (
+              <button data-testid="public-add-all" onClick={(e) => { e.stopPropagation(); void addAllMine(); }} disabled={bulkBusy}
+                className="bg-aurora flex items-center gap-1.5 rounded-full px-3.5 py-2 text-[11px] font-bold text-primary-foreground transition hover:brightness-110 disabled:opacity-40">
+                {bulkBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />} Add all to My Songs
+              </button>
+            )}
             <button
               data-testid="public-select-toggle"
               onClick={(e) => { e.stopPropagation(); setSelectMode((s) => !s); setSelected([]); setBulkMenu(false); }}
@@ -405,6 +432,13 @@ export function PublicLibrary(props: {
               className="rounded-full border border-border px-3 py-1.5 text-[11px] font-semibold text-muted-foreground hover:text-foreground">
               Clear
             </button>
+            {props.onAddManyMine && (
+              <button data-testid="public-bulk-add-mine" disabled={selected.length === 0 || bulkBusy}
+                onClick={() => void addManyMine([...visible.keys()].filter((id) => selected.includes(id)).map((id) => visible.get(id)!))}
+                className="flex items-center gap-1.5 rounded-full border border-[var(--aurora-2)]/40 px-4 py-1.5 text-[11px] font-bold transition hover:text-[var(--aurora-2)] disabled:opacity-40">
+                <Plus className="h-3.5 w-3.5" /> Add to My Songs
+              </button>
+            )}
             <div className="relative">
               <button data-testid="public-bulk-add" onClick={() => setBulkMenu((b) => !b)} disabled={selected.length === 0 || bulkBusy}
                 className="bg-aurora flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[11px] font-bold text-primary-foreground transition hover:brightness-110 disabled:opacity-40">

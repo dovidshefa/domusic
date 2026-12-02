@@ -8,7 +8,7 @@ const Input = z.object({
   download: z.string().max(300).optional(),
 });
 
-/** Signs media links: the caller's own files, or files of songs shared publicly. */
+/** Signs media links: the caller's own files, or files of songs shared publicly, or visible artist pictures. */
 export const signMediaUrls = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => Input.parse(d))
@@ -20,6 +20,10 @@ export const signMediaUrls = createServerFn({ method: "POST" })
       const { data: rows } = await context.supabase
         .from("tracks").select("storage_path").eq("is_public", true).in("storage_path", others);
       for (const r of rows ?? []) if (r.storage_path) allowed.add(r.storage_path);
+      // Artist pictures the caller may see (their own or admin defaults, per row access rules).
+      const { data: pics } = await context.supabase
+        .from("artist_profiles").select("avatar_url").in("avatar_url", others);
+      for (const r of pics ?? []) if (r.avatar_url) allowed.add(r.avatar_url);
     }
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const out: Record<string, string> = {};

@@ -8,7 +8,7 @@ import {
   Shuffle, Repeat, Volume2, VolumeX, Music2, Clock, Disc3, X, LayoutGrid,
   Trash2, Plus, ListPlus, LogOut, Maximize2, Minimize2, Download, Sliders,
   Rewind, FastForward, Pencil, User as UserIcon, MoreVertical,
-  CheckSquare, Square, CheckCheck, Video, Globe2, Lock, Sparkles,
+  CheckSquare, Square, CheckCheck, Video, Globe2, Lock, Sparkles, Eye, PanelLeftClose, PanelLeftOpen,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { UploadPanel } from "@/components/UploadPanel";
@@ -203,6 +203,8 @@ function Index() {
   const [eqGains, setEqGains] = useState<number[]>([0, 0, 0, 0, 0]);
   const [editing, setEditing] = useState<EditingTrack>(null);
   const [showMobileMenu, setShowMobileMenu] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(() => typeof window === "undefined" || localStorage.getItem("lb-sidebar") !== "closed");
+  useEffect(() => { localStorage.setItem("lb-sidebar", sidebarOpen ? "open" : "closed"); }, [sidebarOpen]);
   const [artistAvatars, setArtistAvatars] = useState<Record<string, string>>({});
   // Songs show their artist's picture (first artist with a picture) as artwork.
   const tracks = useMemo(() => rawTracks.map((t) => {
@@ -290,16 +292,18 @@ function Index() {
         supabase.from("tracks").select("*").eq("user_id", u.user.id).order("created_at", { ascending: false }),
         supabase.from("playlists").select("*").order("created_at", { ascending: true }),
         supabase.from("playlist_tracks").select("playlist_id, track_id, position").order("position", { ascending: true }),
-        supabase.from("artist_profiles").select("name, avatar_url"),
+        supabase.from("artist_profiles").select("user_id, name, avatar_url"),
       ]);
 
       const avMap: Record<string, string> = {};
-      await Promise.all((aRows ?? []).map(async (r: any) => {
-        if (!r.avatar_url) return;
-        // avatar_url is a storage path under media bucket
-        const { data } = await supabase.storage.from("media").createSignedUrl(r.avatar_url, SIGNED_URL_TTL);
-        if (data?.signedUrl) avMap[r.name] = data.signedUrl;
-      }));
+      // Admin pictures are defaults for everyone; the listener's own picture wins.
+      const avRows = ((aRows ?? []) as any[]).filter((r) => r.avatar_url)
+        .sort((a, b) => Number(a.user_id === u.user.id) - Number(b.user_id === u.user.id));
+      const avPaths = [...new Set(avRows.map((r) => r.avatar_url as string))];
+      const avSigned = avPaths.length
+        ? await signMediaUrls({ data: { paths: avPaths, ttl: SIGNED_URL_TTL } }).catch(() => ({} as Record<string, string>))
+        : ({} as Record<string, string>);
+      for (const r of avRows) if (avSigned[r.avatar_url]) avMap[r.name] = avSigned[r.avatar_url]!;
       setArtistAvatars(avMap);
 
       // resign URLs for any private storage tracks
@@ -689,6 +693,15 @@ function Index() {
     [user, playTrack],
   );
 
+  const addManyFromPublic = useCallback(async (pts: PublicTrack[]) => {
+    const fresh = pts.filter((pt) => pt.uploader_id !== user?.id && !tracksRef.current.some((t) => t.source_track_id === pt.id || t.id === pt.id));
+    if (fresh.length === 0) { toast.info("You already have all of these songs"); return; }
+    const t0 = toast.loading(`Adding ${fresh.length} songs…`);
+    let n = 0;
+    for (const pt of fresh) if (await addFromPublic(pt)) n++;
+    toast.success(`${n} song${n !== 1 ? "s" : ""} added to My Songs`, { id: t0 });
+  }, [addFromPublic, user]);
+
   const addPublicToPlaylist = useCallback(
     async (playlistId: string, pt: PublicTrack) => {
       const trackId = await addFromPublic(pt);
@@ -739,6 +752,10 @@ function Index() {
     const t = tracks.find((x) => x.id === id);
     if (!t) return;
     const nv = !t.is_public;
+    if (nv && t.source_track_id) {
+      toast.error("This song came from Public — it's already shared, so it can't be shared again.");
+      return;
+    }
     if (nv && !roles.admin && !roles.uploader) {
       toast.error("Only approved uploaders can share to Public Songs & Videos. Your song stays private.");
       return;
@@ -754,7 +771,12 @@ function Index() {
   const handleUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
     e.target.value = "";
-    upload.addFiles(files);
+    const norm = (x: string) => x.replace(/\.[^.]+$/, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+    const borrowed = new Set(tracksRef.current.filter((t) => t.source_track_id).map((t) => norm(t.song)));
+    const blocked = files.filter((f) => borrowed.has(norm(f.name)));
+    if (blocked.length) toast.error(`${blocked.length === 1 ? `"${blocked[0]!.name}" is` : `${blocked.length} files are`} already in your library from Public — not uploaded again.`);
+    const ok = files.filter((f) => !blocked.includes(f));
+    if (ok.length) upload.addFiles(ok);
   };
 
   const toggleSelect = (id: string) =>
@@ -1473,7 +1495,11 @@ function Index() {
       <div aria-hidden className="pointer-events-none absolute inset-0 bg-background/70" />
 
       {/* Sidebar */}
-      <aside className="relative z-10 hidden w-[280px] shrink-0 flex-col overflow-y-auto border-r border-border bg-panel/60 p-5 backdrop-blur-xl md:flex">
+      <aside className={`relative z-10 hidden w-[280px] shrink-0 flex-col overflow-y-auto border-r border-border bg-panel/60 p-5 backdrop-blur-xl ${sidebarOpen ? "md:flex" : ""}`}>
+        <button onClick={() => setSidebarOpen(false)} aria-label="Hide sidebar" title="Hide sidebar"
+          className="absolute right-3 top-3 rounded-full p-1.5 text-muted-foreground transition hover:bg-secondary hover:text-[var(--aurora-2)]">
+          <PanelLeftClose className="h-4 w-4" />
+        </button>
         <div className="mb-6 flex items-center gap-3">
           <div className="shadow-aurora relative h-11 w-11 rounded-xl">
             <img src={lchaimLogo} alt="L'CHAIM BEATS logo" width={44} height={44} className="h-11 w-11 rounded-xl object-cover" />
@@ -1622,6 +1648,12 @@ function Index() {
       {/* Main */}
       <main className="relative z-10 flex flex-1 flex-col overflow-hidden">
         <header className="flex h-20 shrink-0 items-center gap-3 border-b border-border bg-panel/40 px-5 backdrop-blur-xl md:gap-5 md:px-8">
+          {!sidebarOpen && (
+            <button onClick={() => setSidebarOpen(true)} aria-label="Show sidebar" title="Show sidebar"
+              className="hidden shrink-0 rounded-full border border-border bg-secondary/60 p-2.5 transition hover:border-[var(--aurora-2)]/40 hover:text-[var(--aurora-2)] md:flex">
+              <PanelLeftOpen className="h-4 w-4" />
+            </button>
+          )}
           <div className="relative flex-1 max-w-xl">
             <Search className="absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search songs, artists, albums…"
@@ -1915,6 +1947,7 @@ function Index() {
               onAdd={async (pt, opts) => { await addFromPublic(pt, opts); }}
               onAddToPlaylist={addPublicToPlaylist}
               onAddManyToPlaylist={addManyPublicToPlaylist}
+              onAddManyMine={addManyFromPublic}
               onCreatePlaylist={createPlaylist}
               isAdmin={roles.admin}
               fixedKind={view.type === "public-videos" ? "video" : "audio"}
@@ -2060,11 +2093,12 @@ function Index() {
                         </button>
                         <div className="hidden items-center gap-1 group-hover:flex">
                           <button onClick={(e) => { e.stopPropagation(); setEditing({ id: t.id, song: t.song, artist: t.artist, album: t.album }); }} className="rounded-full p-1.5 hover:bg-secondary" title="Edit info / assign artist"><Pencil className="h-3.5 w-3.5" /></button>
-                          <button onClick={(e) => { e.stopPropagation(); toggleTrackPublic(t.id); }} className="rounded-full p-1.5 hover:bg-secondary" title={t.is_public ? "Public — click to make private" : "Private — click to share"}>
-                            {t.is_public ? <Globe2 className="h-3.5 w-3.5 text-[var(--aurora-1)]" /> : <Lock className="h-3.5 w-3.5" />}
+                          <button onClick={(e) => { e.stopPropagation(); toggleTrackPublic(t.id); }} className="rounded-full p-1.5 hover:bg-secondary" title={t.source_track_id ? "From Community — already public" : t.is_public ? "Public — click to make private" : "Private — click to share"}>
+                            {t.source_track_id ? <Lock className="h-3.5 w-3.5 opacity-40" /> : t.is_public ? <Globe2 className="h-3.5 w-3.5 text-[var(--aurora-1)]" /> : <Lock className="h-3.5 w-3.5" />}
                           </button>
                           <button onClick={(e) => { e.stopPropagation(); if (view.type === "playlist") removeFromPlaylist(view.id, t.id); else deleteTrack(t.id); }} className="rounded-full p-1.5 hover:bg-secondary" title={view.type === "playlist" ? "Remove from playlist" : "Delete track"}><Trash2 className="h-3.5 w-3.5" /></button>
                         </div>
+                        <span className="hidden w-14 items-center justify-end gap-1 text-[11px] text-muted-foreground sm:flex" title="Plays"><Eye className="h-3 w-3" />{t.plays ?? 0}</span>
                         <span className="w-10 text-right text-xs text-muted-foreground">{fmt(t.duration ?? 0)}</span>
                       </div>
                     </div>
@@ -2139,7 +2173,7 @@ function Index() {
                         )}
                         <button onClick={(e) => { e.stopPropagation(); toggleTrackPublic(t.id); }}
                           className={`rounded-full p-2 backdrop-blur transition hover:scale-110 ${t.is_public ? "bg-[var(--aurora-1)]/80" : "bg-black/60 hover:bg-[var(--aurora-1)]/80"}`}
-                          title={t.is_public ? "Public — visible in the community library. Click to make private" : "Private — only you can see it. Click to share publicly"}>
+                          title={t.source_track_id ? "From Community — already public" : t.is_public ? "Public — visible in the community library. Click to make private" : "Private — only you can see it. Click to share publicly"}>
                           {t.is_public ? <Globe2 className="h-3.5 w-3.5 text-white" /> : <Lock className="h-3.5 w-3.5 text-white" />}
                         </button>
                         <button onClick={(e) => { e.stopPropagation(); if (view.type === "playlist") removeFromPlaylist(view.id, t.id); else deleteTrack(t.id); }}
@@ -2156,7 +2190,7 @@ function Index() {
                       <div className={`truncate text-sm font-bold ${active ? "text-[var(--aurora-2)]" : ""}`}>{t.song}</div>
                       <div className="mt-1 flex items-center justify-between text-xs text-muted-foreground">
                         <span className="truncate">{t.artist}</span>
-                        <span className="shrink-0">{fmt(t.duration ?? 0)}</span>
+                        <span className="flex shrink-0 items-center gap-2"><span className="flex items-center gap-1" title="Plays"><Eye className="h-3 w-3" />{t.plays ?? 0}</span>{fmt(t.duration ?? 0)}</span>
                       </div>
                     </div>
                   </article>
