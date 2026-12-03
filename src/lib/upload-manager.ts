@@ -1,4 +1,4 @@
-import { normalizeTitle } from "./duplicates";
+import { findRenamedMatch } from "./duplicates";
 import { useCallback, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 
@@ -199,8 +199,7 @@ export function useUploadManager(opts: {
       for (const file of files) {
         const id = crypto.randomUUID();
         filesRef.current.set(id, file);
-        const base = file.name.replace(/\.[^.]+$/, "");
-        const dup = existing.find((t) => normalizeTitle(t.song) === normalizeTitle(base));
+        const dup = findRenamedMatch(file.name, existing);
         const item: UploadItem = {
           id,
           name: file.name,

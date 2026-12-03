@@ -14,7 +14,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { UploadPanel } from "@/components/UploadPanel";
 import { DuplicatesDialog } from "@/components/DuplicatesDialog";
 import { MoodPlaylistDialog } from "@/components/MoodPlaylistDialog";
-import { findDuplicateGroups } from "@/lib/duplicates";
+import { findDuplicateGroups, findRenamedMatch } from "@/lib/duplicates";
 import { useUploadManager } from "@/lib/upload-manager";
 import { PublicLibrary, type PublicTrack } from "@/components/PublicLibrary";
 import { toast } from "sonner";
@@ -136,6 +136,7 @@ function Index() {
   const [user, setUser] = useState<{ id: string; name: string; avatar: string | null; email: string } | null>(null);
   const [roles, setRoles] = useState<{ admin: boolean; uploader: boolean }>({ admin: false, uploader: false });
   const [showAdmin, setShowAdmin] = useState(false);
+  const canPublish = roles.admin || roles.uploader;
   useEffect(() => {
     if (!user?.id) return;
     void supabase.from("user_roles").select("role").eq("user_id", user.id).then(({ data }) => {
@@ -369,7 +370,7 @@ function Index() {
   const playlistsRef = useRef<Playlist[]>([]);
   useEffect(() => { playlistsRef.current = playlists; }, [playlists]);
   const uploadMetaRef = useRef<{ isPublic: boolean; genre: string | null }>({ isPublic: false, genre: null });
-  useEffect(() => { uploadMetaRef.current = { isPublic: uploadPublic, genre: uploadGenre.trim() || null }; }, [uploadPublic, uploadGenre]);
+  useEffect(() => { uploadMetaRef.current = { isPublic: uploadPublic && canPublish, genre: uploadGenre.trim() || null }; }, [uploadPublic, uploadGenre, canPublish]);
   useEffect(() => {
     try { localStorage.setItem(UPLOAD_META_KEY, JSON.stringify({ isPublic: uploadPublic, genre: uploadGenre })); } catch {}
   }, [uploadPublic, uploadGenre]);
@@ -768,14 +769,85 @@ function Index() {
     }
   };
 
-  const handleUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const publicCatalogRef = useRef<{ at: number; list: PublicTrack[] } | null>(null);
+  const loadPublicCatalog = async (): Promise<PublicTrack[]> => {
+    const c = publicCatalogRef.current;
+    if (c && Date.now() - c.at < 5 * 60_000) return c.list;
+    const all: PublicTrack[] = [];
+    for (let off = 0; off < 5000; off += 100) {
+      const { data, error } = await supabase.rpc("browse_public_tracks_v2", { _search: "", _kind: "all", _genre: "all", _sort: "recent", _limit: 100, _offset: off });
+      if (error) break;
+      const list = (data ?? []) as PublicTrack[];
+      all.push(...list);
+      if (list.length < 100) break;
+    }
+    publicCatalogRef.current = { at: Date.now(), list: all };
+    return all;
+  };
+
+  // "New since you last looked" counters for Public Songs / Public Videos
+  const [publicSeen, setPublicSeen] = useState<{ audio?: string; video?: string } | null>(null);
+  const [newCounts, setNewCounts] = useState<{ audio: number; video: number }>({ audio: 0, video: 0 });
+  const [newSince, setNewSince] = useState<string | null>(null);
+  const seenKey = user?.id ? `lb-public-seen:${user.id}` : null;
+  useEffect(() => {
+    if (!seenKey) return;
+    try { setPublicSeen(JSON.parse(localStorage.getItem(seenKey) ?? "{}")); } catch { setPublicSeen({}); }
+  }, [seenKey]);
+  const sinceFor = (k: "audio" | "video") => publicSeen?.[k] ?? new Date(Date.now() - 48 * 3600_000).toISOString();
+  const refreshNewCounts = useCallback(async () => {
+    if (!publicSeen || !user?.id) return;
+    const count = async (k: "audio" | "video") => {
+      const since = publicSeen[k] ?? new Date(Date.now() - 48 * 3600_000).toISOString();
+      const { data } = await supabase.rpc("browse_public_tracks_v2", { _search: "", _kind: k, _genre: "all", _sort: "recent", _limit: 100, _offset: 0 });
+      return ((data ?? []) as PublicTrack[]).filter((t) => Date.parse(t.created_at) > Date.parse(since) && t.uploader_id !== user.id).length;
+    };
+    const [audio, video] = await Promise.all([count("audio"), count("video")]);
+    setNewCounts({ audio, video });
+  }, [publicSeen, user?.id]);
+  useEffect(() => {
+    void refreshNewCounts();
+    const onFocus = () => void refreshNewCounts();
+    window.addEventListener("focus", onFocus);
+    const iv = setInterval(onFocus, 3 * 60_000);
+    return () => { window.removeEventListener("focus", onFocus); clearInterval(iv); };
+  }, [refreshNewCounts]);
+
+  useEffect(() => {
+    if (!seenKey || !publicSeen) return;
+    if (view.type !== "public-songs" && view.type !== "public-videos") return;
+    const k = view.type === "public-videos" ? "video" : "audio";
+    setNewSince(sinceFor(k));
+    const next = { ...publicSeen, [k]: new Date().toISOString() };
+    try { localStorage.setItem(seenKey, JSON.stringify(next)); } catch {}
+    setNewCounts((c) => ({ ...c, [k]: 0 }));
+    setPublicSeen(next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view.type, seenKey, publicSeen === null]);
+
+  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
     e.target.value = "";
-    const norm = (x: string) => x.replace(/\.[^.]+$/, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-    const borrowed = new Set(tracksRef.current.filter((t) => t.source_track_id).map((t) => norm(t.song)));
-    const blocked = files.filter((f) => borrowed.has(norm(f.name)));
-    if (blocked.length) toast.error(`${blocked.length === 1 ? `"${blocked[0]!.name}" is` : `${blocked.length} files are`} already in your library from Public — not uploaded again.`);
-    const ok = files.filter((f) => !blocked.includes(f));
+    if (files.length === 0) return;
+    const borrowed = tracksRef.current.filter((t) => t.source_track_id);
+    let others: PublicTrack[] = [];
+    try { others = (await loadPublicCatalog()).filter((pt) => pt.uploader_id !== user?.id); } catch {}
+    const blocked: { file: File; match: string; where: string }[] = [];
+    for (const f of files) {
+      const b = findRenamedMatch(f.name, borrowed);
+      if (b) { blocked.push({ file: f, match: b.song, where: "your library (from Public)" }); continue; }
+      const p = findRenamedMatch(f.name, others);
+      if (p) blocked.push({ file: f, match: p.song, where: "Public" });
+    }
+    if (blocked.length === 1) {
+      const b = blocked[0]!;
+      toast.error(`"${b.file.name}" was blocked — it matches "${b.match}" already in ${b.where}.`);
+    } else if (blocked.length > 1) {
+      toast.error(`${blocked.length} files were blocked — they match songs already in Public or your library.`, {
+        description: blocked.slice(0, 5).map((b) => `${b.file.name} → ${b.match}`).join("\n"),
+      });
+    }
+    const ok = files.filter((f) => !blocked.some((b) => b.file === f));
     if (ok.length) upload.addFiles(ok);
   };
 
@@ -1463,14 +1535,14 @@ function Index() {
     navigate({ to: "/auth" });
   };
 
-  const navItems: { key: "library" | "favorites" | "recent" | "trending" | "artists" | "public-videos" | "public-songs"; icon: typeof Heart; label: string; count?: number }[] = [
+  const navItems: { key: "library" | "favorites" | "recent" | "trending" | "artists" | "public-videos" | "public-songs"; icon: typeof Heart; label: string; count?: number; fresh?: number }[] = [
     { key: "library", icon: Music2, label: "Library", count: tracks.length },
     { key: "favorites", icon: Heart, label: "Favorites", count: tracks.filter((t) => t.liked).length },
     { key: "recent", icon: Clock, label: "Recently Played", count: recent.length },
     { key: "trending", icon: Flame, label: "Trending", count: tracks.length },
     { key: "artists", icon: UserIcon, label: "Artists", count: artistGroups.length },
-    { key: "public-videos", icon: Video, label: "Public Videos" },
-    { key: "public-songs", icon: Globe2, label: "Public Songs" },
+    { key: "public-videos", icon: Video, label: "Public Videos", fresh: view.type === "public-videos" ? 0 : newCounts.video },
+    { key: "public-songs", icon: Globe2, label: "Public Songs", fresh: view.type === "public-songs" ? 0 : newCounts.audio },
   ];
 
   const isPublicView = view.type === "public-videos" || view.type === "public-songs";
@@ -1542,6 +1614,7 @@ function Index() {
         </label>
 
         <div className="mb-6 -mt-4 rounded-2xl border border-border bg-secondary/40 p-3">
+          {canPublish && (<>
           <div className="mb-2 text-[10px] font-semibold tracking-[0.2em] text-muted-foreground">NEW UPLOADS ARE</div>
           <div className="flex gap-2">
             <button onClick={() => setUploadPublic(false)}
@@ -1557,17 +1630,18 @@ function Index() {
               <Globe2 className="h-3.5 w-3.5" /> Public
             </button>
           </div>
+          </>)}
           <input value={uploadGenre} onChange={(e) => setUploadGenre(e.target.value)}
             placeholder="Category / genre (optional)"
             className="mt-2 w-full rounded-xl border border-border bg-background/60 px-3 py-2 text-[11px] placeholder:text-muted-foreground focus:border-[var(--aurora-2)]/50 focus:outline-none" />
           <div className="mt-2 text-[10px] leading-relaxed text-muted-foreground">
-            {uploadPublic ? "Public uploads appear in Public Videos / Public Songs for everyone." : "Private uploads stay visible only to you."}
+            {!canPublish ? "Your uploads stay private — only you can see them." : uploadPublic ? "Public uploads appear in Public Videos / Public Songs for everyone." : "Private uploads stay visible only to you."}
           </div>
         </div>
 
         <div className="mb-2 px-2 text-[10px] font-semibold tracking-[0.25em] text-muted-foreground">BROWSE</div>
         <nav className="flex flex-col gap-1.5">
-          {navItems.map(({ key, icon: Icon, label, count }) => {
+          {navItems.map(({ key, icon: Icon, label, count, fresh }) => {
             const active = view.type === key;
             return (
               <button key={key} onClick={() => setView({ type: key } as View)}
@@ -1577,6 +1651,12 @@ function Index() {
                 <Icon className={`h-4 w-4 ${active ? "" : "group-hover:text-[var(--aurora-2)]"}`} />
                 <span className="flex-1">{label}</span>
                 {count != null && <span className="rounded-full bg-secondary px-2 py-0.5 text-[10px] text-muted-foreground">{count}</span>}
+                {!!fresh && (
+                  <span data-testid={`new-count-${key}`} title={`${fresh} new since you last looked`}
+                    className="bg-aurora shadow-aurora animate-pulse rounded-full px-2 py-0.5 text-[10px] font-bold text-primary-foreground">
+                    +{fresh > 99 ? "99" : fresh}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -1950,6 +2030,7 @@ function Index() {
               onAddManyMine={addManyFromPublic}
               onCreatePlaylist={createPlaylist}
               isAdmin={roles.admin}
+              newSince={newSince}
               fixedKind={view.type === "public-videos" ? "video" : "audio"}
               title={view.type === "public-videos" ? "Public Videos" : "Public Songs"}
               subtitle={view.type === "public-videos"
@@ -2093,9 +2174,9 @@ function Index() {
                         </button>
                         <div className="hidden items-center gap-1 group-hover:flex">
                           <button onClick={(e) => { e.stopPropagation(); setEditing({ id: t.id, song: t.song, artist: t.artist, album: t.album }); }} className="rounded-full p-1.5 hover:bg-secondary" title="Edit info / assign artist"><Pencil className="h-3.5 w-3.5" /></button>
-                          <button onClick={(e) => { e.stopPropagation(); toggleTrackPublic(t.id); }} className="rounded-full p-1.5 hover:bg-secondary" title={t.source_track_id ? "From Community — already public" : t.is_public ? "Public — click to make private" : "Private — click to share"}>
+                          {canPublish && <button onClick={(e) => { e.stopPropagation(); toggleTrackPublic(t.id); }} className="rounded-full p-1.5 hover:bg-secondary" title={t.source_track_id ? "From Community — already public" : t.is_public ? "Public — click to make private" : "Private — click to share"}>
                             {t.source_track_id ? <Lock className="h-3.5 w-3.5 opacity-40" /> : t.is_public ? <Globe2 className="h-3.5 w-3.5 text-[var(--aurora-1)]" /> : <Lock className="h-3.5 w-3.5" />}
-                          </button>
+                          </button>}
                           <button onClick={(e) => { e.stopPropagation(); if (view.type === "playlist") removeFromPlaylist(view.id, t.id); else deleteTrack(t.id); }} className="rounded-full p-1.5 hover:bg-secondary" title={view.type === "playlist" ? "Remove from playlist" : "Delete track"}><Trash2 className="h-3.5 w-3.5" /></button>
                         </div>
                         <span className="hidden w-14 items-center justify-end gap-1 text-[11px] text-muted-foreground sm:flex" title="Plays"><Eye className="h-3 w-3" />{t.plays ?? 0}</span>
@@ -2171,11 +2252,11 @@ function Index() {
                             <UserIcon className="h-3.5 w-3.5 text-white" />
                           </button>
                         )}
-                        <button onClick={(e) => { e.stopPropagation(); toggleTrackPublic(t.id); }}
+                        {canPublish && <button onClick={(e) => { e.stopPropagation(); toggleTrackPublic(t.id); }}
                           className={`rounded-full p-2 backdrop-blur transition hover:scale-110 ${t.is_public ? "bg-[var(--aurora-1)]/80" : "bg-black/60 hover:bg-[var(--aurora-1)]/80"}`}
                           title={t.source_track_id ? "From Community — already public" : t.is_public ? "Public — visible in the community library. Click to make private" : "Private — only you can see it. Click to share publicly"}>
                           {t.is_public ? <Globe2 className="h-3.5 w-3.5 text-white" /> : <Lock className="h-3.5 w-3.5 text-white" />}
-                        </button>
+                        </button>}
                         <button onClick={(e) => { e.stopPropagation(); if (view.type === "playlist") removeFromPlaylist(view.id, t.id); else deleteTrack(t.id); }}
                           className="rounded-full bg-black/60 p-2 backdrop-blur transition hover:scale-110 hover:bg-[var(--aurora-1)]/80"
                           title={view.type === "playlist" ? "Remove from playlist" : "Delete track"}>

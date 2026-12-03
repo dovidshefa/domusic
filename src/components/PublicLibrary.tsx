@@ -65,6 +65,7 @@ type CardProps = {
   checked?: boolean;
   onToggleSelect?: () => void;
   onAdminDelete?: () => void;
+  isNew?: boolean;
 };
 
 function PublicCard(p: CardProps) {
@@ -98,6 +99,7 @@ function PublicCard(p: CardProps) {
           <span className="rounded-full bg-black/60 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-white backdrop-blur">
             {t.kind === "video" ? "Video" : "Song"}
           </span>
+          {p.isNew && <span data-testid="new-badge" className="bg-aurora shadow-aurora rounded-full px-2 py-1 text-[10px] font-black tracking-wider text-primary-foreground">NEW</span>}
           {mine && <span className="rounded-full bg-[var(--aurora-2)]/80 px-2 py-1 text-[10px] font-bold text-white backdrop-blur">Yours</span>}
         </div>
         <div className="absolute bottom-3 right-3 flex gap-1.5">
@@ -180,6 +182,7 @@ export function PublicLibrary(props: {
   title?: string;
   subtitle?: string;
   isAdmin?: boolean;
+  newSince?: string | null;
 }) {
   const { myId, savedSourceIds, playlists, onAdd, onAddToPlaylist, onAddManyToPlaylist, onCreatePlaylist, fixedKind, title, subtitle } = props;
   const [search, setSearch] = useState("");
@@ -286,11 +289,11 @@ export function PublicLibrary(props: {
     setBulkBusy(true);
     const all: PublicTrack[] = [];
     try {
-      for (let off = 0; ; off += 200) {
-        const { data } = await supabase.rpc("browse_public_tracks_v2", { _search: "", _kind: kind, _genre: "all", _sort: "recent", _limit: 200, _offset: off });
+      for (let off = 0; ; off += 100) {
+        const { data } = await supabase.rpc("browse_public_tracks_v2", { _search: "", _kind: kind, _genre: "all", _sort: "recent", _limit: 100, _offset: off });
         const list = (data ?? []) as PublicTrack[];
         all.push(...list);
-        if (list.length < 200) break;
+        if (list.length < 100) break;
       }
     } finally { setBulkBusy(false); }
     await addManyMine(all.filter((t) => !savedSourceIds.has(t.id)));
@@ -316,6 +319,7 @@ export function PublicLibrary(props: {
     <PublicCard
       key={t.id}
       t={t}
+      isNew={!!props.newSince && Date.parse(t.created_at) > Date.parse(props.newSince) && t.uploader_id !== myId}
       compact={compact}
       selectMode={selectMode}
       checked={selected.includes(t.id)}
