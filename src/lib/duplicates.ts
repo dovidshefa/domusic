@@ -50,6 +50,7 @@ export function songFingerprint(raw: string): string {
   s = s.replace(/[_]+/g, " ");
   s = s.replace(/[([{][^)\]}]*[)\]}]/g, (m) => (new RegExp(`(${TAG_WORDS}|feat|ft\\.?)`, "i").test(m) ? " " : m));
   s = s.replace(/\s(feat\.?|ft\.?|featuring)\s.*$/i, " ");
+  s = s.replace(/(^|\s)(?:קליפ|רשמי|מילים)(?=\s|$)/gu, "$1");
   s = s.replace(new RegExp(`\\b(${TAG_WORDS})\\b`, "gi"), " ");
   s = s.replace(/^\s*(track\s*)?\d{1,3}\s*[-.)_:]+\s*/i, ""); // "01 - ", "1. ", "Track 02 - "
   s = s.replace(/^\s*track\s*\d{1,3}\s+/i, "");

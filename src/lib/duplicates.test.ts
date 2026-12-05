@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findRenamedMatch, songFingerprint } from "./duplicates";
+import { findDuplicateGroups, findRenamedMatch, songFingerprint } from "./duplicates";
 
 const lib = [
   { id: "a", song: "Racheim", artist: "Shwekey" },
@@ -33,5 +33,10 @@ describe("renamed duplicate detection", () => {
     expect(findRenamedMatch("01 - Shwekey - Racheim [HQ].mp3", songs, "audio")?.id).toBe("1");
     expect(findRenamedMatch("Racheim", songs, "video")).toBeUndefined();
     expect(findRenamedMatch("Racheim", songs, "audio")?.id).toBe("1");
+  });
+  it("keeps audio and video separate in the library duplicate review", () => {
+    const items = [{ id: "a", song: "Racheim", artist: "Shwekey", kind: "audio" }, { id: "v", song: "Racheim", artist: "Shwekey", kind: "video" }];
+    expect(findDuplicateGroups(items)).toEqual([]);
+    expect(findDuplicateGroups([...items, { ...items[0], id: "a2", song: "Racheim", kind: "audio" }])).toHaveLength(1);
   });
 });

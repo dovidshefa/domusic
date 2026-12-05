@@ -1819,6 +1819,7 @@ function Index() {
                   </div>
                 ) : (
                   <img src={trackArtwork(display.cover)} alt={display.song}
+                    onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = lchaimLogo; }}
                     className={isFullscreen
                       ? "max-h-full max-w-full object-contain"
                       : `h-24 w-24 rounded-xl object-cover shadow-2xl ring-1 ring-[var(--aurora-2)]/30 md:h-28 md:w-28 ${playing ? "animate-float-cover" : ""}`} />
@@ -2195,7 +2196,7 @@ function Index() {
                           {active && playing ? <Pause className="mx-auto h-3.5 w-3.5 text-[var(--aurora-2)]" /> : <><span className="group-hover:hidden">{i + 1}</span><Play className="mx-auto hidden h-3.5 w-3.5 group-hover:block" /></>}
                         </span>
                       )}
-                      <img src={t.cover} alt={t.song} className="h-10 w-10 shrink-0 rounded-md object-cover" />
+                      <img src={t.cover} alt={t.song} onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = lchaimLogo; }} className="h-10 w-10 shrink-0 rounded-md object-cover" />
                       <div className="min-w-0 flex-1">
                         <div className={`truncate text-sm font-semibold ${active ? "text-[var(--aurora-2)]" : ""}`}>{t.song}</div>
                         <div className="truncate text-xs text-muted-foreground">{t.artist}{t.kind === "video" ? " · Video" : ""}</div>
@@ -2245,7 +2246,7 @@ function Index() {
                           {selected.includes(t.id) ? <CheckSquare className="h-4 w-4 text-[var(--aurora-2)]" /> : <Square className="h-4 w-4" />}
                         </button>
                       )}
-                      <img src={t.cover} alt={t.song} className="h-full w-full object-cover transition duration-700 group-hover:scale-110" />
+                      <img src={t.cover} alt={t.song} onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = lchaimLogo; }} className="h-full w-full object-cover transition duration-700 group-hover:scale-110" />
                       <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/0 to-transparent" />
                       <div className="absolute right-3 top-3 flex gap-1.5">
                         <button onClick={(e) => { e.stopPropagation(); toggleLike(t.id); }} className="rounded-full bg-black/60 p-2 backdrop-blur transition hover:scale-110" title="Favorite">
@@ -2318,7 +2319,7 @@ function Index() {
         {/* Player */}
         <footer className="relative z-20 grid h-24 shrink-0 grid-cols-[1fr_auto] items-center gap-4 border-t border-border bg-panel/90 px-4 backdrop-blur-xl md:h-28 md:grid-cols-[1fr_auto_1fr] md:px-6">
           <div className="flex items-center gap-3 overflow-hidden">
-            <img src={trackArtwork(display.cover)} alt="" className="h-14 w-14 rounded-xl object-cover ring-1 ring-border md:h-16 md:w-16" />
+            <img src={trackArtwork(display.cover)} alt="" onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = lchaimLogo; }} className="h-14 w-14 rounded-xl object-cover ring-1 ring-border md:h-16 md:w-16" />
             <div className="min-w-0 flex-1 overflow-hidden">
               <div className="truncate text-sm font-bold md:text-base">{display.song}</div>
               <div className="truncate text-xs text-muted-foreground">{display.artist}</div>
@@ -2476,7 +2477,7 @@ function Index() {
                 onDrop={(e) => { e.preventDefault(); if (queueDragRef.current) reorderQueue(queueDragRef.current, t.id); queueDragRef.current = null; }}
                 className={`group flex w-full cursor-grab items-center gap-3 rounded-xl p-2 transition hover:bg-secondary ${t.id === currentId ? "bg-secondary/70" : ""}`}>
                 <button onClick={() => playTrack(t.id)} className="flex flex-1 items-center gap-3 text-left">
-                  <img src={t.cover} alt="" className="h-11 w-11 rounded-lg object-cover" />
+                  <img src={t.cover} alt="" onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = lchaimLogo; }} className="h-11 w-11 rounded-lg object-cover" />
                   <div className="min-w-0 flex-1">
                     <div className={`truncate text-sm font-semibold ${t.id === currentId ? "text-[var(--aurora-2)]" : ""}`}>{t.song}</div>
                     <div className="truncate text-xs text-muted-foreground">{t.artist}</div>
