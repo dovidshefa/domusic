@@ -15,11 +15,12 @@ export function dupKey(song: string, artist?: string | null): string {
 }
 
 /** Groups items sharing the same title (and same artist when both are known). */
-export function findDuplicateGroups<T extends { id: string; song: string; artist?: string | null }>(items: T[]): T[][] {
+export function findDuplicateGroups<T extends { id: string; song: string; artist?: string | null; kind?: string }>(items: T[]): T[][] {
   const byTitle = new Map<string, T[]>();
   for (const t of items) {
-    const k = normalizeTitle(t.song);
-    if (!k) continue;
+    const title = normalizeTitle(t.song);
+    if (!title) continue;
+    const k = `${t.kind ?? "unknown"}|${title}`;
     byTitle.set(k, [...(byTitle.get(k) ?? []), t]);
   }
   const groups: T[][] = [];
@@ -55,31 +56,27 @@ export function songFingerprint(raw: string): string {
   return s.replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
-/** Possible titles hidden in a name: whole thing, and each side of "Artist - Title". */
-function candidates(raw: string): string[] {
-  const out = new Set<string>();
-  const full = songFingerprint(raw);
-  if (full) out.add(full);
-  const parts = raw.replace(/\.[a-z0-9]{2,4}$/i, "").split(/\s[-–—|]\s|\s?[–—|]\s?/);
-  if (parts.length > 1) for (const p of parts) { const f = songFingerprint(p); if (f.length >= 3) out.add(f); }
-  return [...out];
+/** Only the title side is a candidate; a shared artist/prefix is never a song match. */
+function titleKey(raw: string, artist?: string | null): string {
+  const parts = raw.replace(/\.[a-z0-9]{2,4}$/i, "").split(/\s[-–—|]\s|\s?[–—|]\s?/)
+    .map(songFingerprint).filter(Boolean);
+  let title = parts.length > 1 ? (parts.at(-1) ?? "") : songFingerprint(raw);
+  const artistKey = songFingerprint(artist ?? "");
+  if (artistKey && title.startsWith(`${artistKey} `)) title = title.slice(artistKey.length + 1);
+  return title;
 }
 
-export type MatchTarget = { id: string; song: string; artist?: string | null };
+export type MatchTarget = { id: string; song: string; artist?: string | null; kind?: string };
 
 /** Returns the first target that is the same song as `fileName`, even when renamed. */
-export function findRenamedMatch<T extends MatchTarget>(fileName: string, targets: T[]): T | undefined {
-  const fileKeys = candidates(fileName);
-  if (fileKeys.length === 0) return undefined;
-  const fileTokens = new Set(songFingerprint(fileName).split(" ").filter(Boolean));
+export function findRenamedMatch<T extends MatchTarget>(fileName: string, targets: T[], kind?: "audio" | "video"): T | undefined {
   for (const t of targets) {
-    const keys = candidates(t.song);
-    if (keys.some((k) => fileKeys.includes(k))) return t;
-    // all words of the known title appear in the file name (plus at most the artist and a couple of extras)
-    const words = (keys[0] ?? "").split(" ").filter(Boolean);
-    const artistWords = new Set(songFingerprint(t.artist ?? "").split(" ").filter(Boolean));
-    const extras = [...fileTokens].filter((w) => !words.includes(w) && !artistWords.has(w)).length;
-    if (words.length >= 2 && words.join("").length >= 6 && words.every((w) => fileTokens.has(w)) && extras <= 1) return t;
+    if (kind && t.kind !== kind) continue;
+    const known = titleKey(t.song, t.artist);
+    const incoming = titleKey(fileName, t.artist);
+    // Empty and generic track-number-only names aren't enough evidence to block an upload.
+    if (!known || !incoming || /^(?:track\s*)?\d+$/i.test(known)) continue;
+    if (incoming === known) return t;
   }
   return undefined;
 }

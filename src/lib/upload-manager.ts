@@ -1,4 +1,6 @@
 import { findRenamedMatch } from "./duplicates";
+import { detectMediaKind } from "./media-kind";
+import { trackArtwork } from "./artwork";
 import { useCallback, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 
@@ -37,7 +39,7 @@ export type UploadedTrack = {
   source_track_id: string | null;
 };
 
-type ExistingTrack = { id: string; song: string; storage_path: string | null };
+type ExistingTrack = { id: string; song: string; artist: string; kind: "audio" | "video"; storage_path: string | null };
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string;
 const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string;
@@ -96,8 +98,8 @@ export function useUploadManager(opts: {
     async (id: string) => {
       const file = filesRef.current.get(id);
       if (!file || !userId) return;
-      const kind: "audio" | "video" = file.type.startsWith("video") ? "video" : "audio";
-      const ext = file.name.split(".").pop()?.toLowerCase() ?? (kind === "video" ? "mp4" : "mp3");
+      const kind = await detectMediaKind(file);
+      const ext = /\.([a-z0-9]{2,5})$/i.exec(file.name)?.[1]?.toLowerCase() ?? (kind === "video" ? "mp4" : "mp3");
       const path = `${userId}/${crypto.randomUUID()}.${ext}`;
       const controller = new AbortController();
       abortsRef.current.set(id, controller);
@@ -123,7 +125,7 @@ export function useUploadManager(opts: {
         } else {
           const meta = getUploadMeta?.() ?? { isPublic: false, genre: null };
           const song = file.name.replace(/\.[^.]+$/, "");
-          const cover = `https://picsum.photos/seed/${encodeURIComponent(file.name)}/600/600`;
+          const cover = null;
           const { data: row, error } = await supabase
             .from("tracks")
             .insert({
@@ -146,7 +148,7 @@ export function useUploadManager(opts: {
             song: row.song,
             artist: row.artist,
             album: row.album,
-            cover: row.cover ?? cover,
+            cover: trackArtwork(row.cover),
             src,
             storage_path: row.storage_path,
             kind: row.kind as "audio" | "video",
@@ -173,7 +175,8 @@ export function useUploadManager(opts: {
 
   const pump = useCallback(() => {
     while (runningRef.current < CONCURRENCY && queueRef.current.length > 0) {
-      const id = queueRef.current.shift()!;
+      const id = queueRef.current.shift();
+      if (!id) break;
       runningRef.current += 1;
       void runOne(id).finally(() => {
         runningRef.current -= 1;
@@ -191,20 +194,26 @@ export function useUploadManager(opts: {
   );
 
   const addFiles = useCallback(
-    (files: File[]) => {
+    async (files: File[]) => {
       if (files.length === 0) return;
       const existing = getExisting();
       const fresh: UploadItem[] = [];
       const toStart: string[] = [];
       for (const file of files) {
         const id = crypto.randomUUID();
+        let kind: "audio" | "video";
+        try { kind = await detectMediaKind(file); }
+        catch (error) {
+          fresh.push({ id, name: file.name, size: file.size, kind: "audio", progress: 0, status: "error", error: error instanceof Error ? error.message : "Unrecognized music or video file" });
+          continue;
+        }
         filesRef.current.set(id, file);
-        const dup = findRenamedMatch(file.name, existing);
+        const dup = findRenamedMatch(file.name, existing, kind);
         const item: UploadItem = {
           id,
           name: file.name,
           size: file.size,
-          kind: file.type.startsWith("video") ? "video" : "audio",
+          kind,
           progress: 0,
           status: dup ? "duplicate" : "queued",
           duplicateOf: dup?.id,

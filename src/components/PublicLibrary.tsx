@@ -5,6 +5,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { trackArtwork } from "@/lib/artwork";
 
 export type PublicTrack = {
   id: string;
@@ -91,7 +92,8 @@ function PublicCard(p: CardProps) {
         </button>
       )}
       <div className="relative aspect-square overflow-hidden">
-        <img src={t.cover ?? `https://picsum.photos/seed/${encodeURIComponent(t.song)}/600/600`} alt={t.song}
+        <img src={trackArtwork(t.cover)} alt={t.song}
+          onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = trackArtwork(null); }}
           loading="lazy"
           className="h-full w-full object-cover transition duration-700 group-hover:scale-110" />
         <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/10 to-transparent" />

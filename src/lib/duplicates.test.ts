@@ -21,4 +21,17 @@ describe("renamed duplicate detection", () => {
     expect(findRenamedMatch("Shwekey - Vehi Sheamda.mp3", lib)).toBeUndefined();
     expect(findRenamedMatch("Racheim Aleinu Medley Part 2 Live Wedding.mp3", [{ id: "x", song: "Racheim Aleinu", artist: "" }])).toBeUndefined();
   });
+  it("does not match different titles sharing an artist or prefix", () => {
+    expect(findRenamedMatch("Avraham Fried - Aleh Katan.mp3", [{ id: "1", song: "Avraham Fried - Tanya", artist: "Avraham Fried" }])).toBeUndefined();
+    expect(findRenamedMatch("Shwekey - Racheim.mp3", [{ id: "1", song: "Shwekey - Maamin", artist: "Shwekey" }])).toBeUndefined();
+    expect(findRenamedMatch("Wedding - Dance 2.mp3", [{ id: "1", song: "Wedding - Dance 1", artist: "Band" }])).toBeUndefined();
+    expect(findRenamedMatch("Track 02.mp3", [{ id: "1", song: "Track 01", artist: "Unknown" }])).toBeUndefined();
+  });
+  it("allows MP3 and MP4 with the same title but detects same-kind copies", () => {
+    const songs = [{ id: "1", song: "Racheim", artist: "Shwekey", kind: "audio" }];
+    expect(findRenamedMatch("Racheim.mp4", songs, "video")).toBeUndefined();
+    expect(findRenamedMatch("01 - Shwekey - Racheim [HQ].mp3", songs, "audio")?.id).toBe("1");
+    expect(findRenamedMatch("Racheim", songs, "video")).toBeUndefined();
+    expect(findRenamedMatch("Racheim", songs, "audio")?.id).toBe("1");
+  });
 });

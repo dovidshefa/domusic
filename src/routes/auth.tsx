@@ -1,7 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { Music2 } from "lucide-react";
-import logo from "@/assets/lchaim-logo.png";
+import logoAsset from "@/assets/lchaim-logo-refined.png.asset.json";
 import { supabase } from "@/integrations/supabase/client";
 import { lovable } from "@/integrations/lovable/index";
 
@@ -10,6 +10,10 @@ export const Route = createFileRoute("/auth")({
     meta: [
       { title: "Sign in — L'CHAIM BEATS" },
       { name: "description", content: "Sign in with Google to save your music library across devices." },
+      { property: "og:title", content: "Sign in — L'CHAIM BEATS" },
+      { property: "og:description", content: "Sign in to keep your Jewish music library and playlists with you." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary_large_image" },
     ],
   }),
   component: AuthPage,
@@ -48,7 +52,7 @@ function AuthPage() {
       />
       <div className="relative z-10 w-full max-w-md rounded-3xl border border-border bg-panel/70 p-8 backdrop-blur-xl shadow-2xl">
         <div className="mb-6 flex items-center gap-3">
-          <img src={logo} alt="L'CHAIM BEATS logo" width={48} height={48} className="shadow-aurora h-12 w-12 rounded-xl object-cover" />
+          <img src={logoAsset.url} alt="L'CHAIM BEATS logo" width={48} height={48} className="shadow-aurora h-12 w-12 rounded-xl object-cover" />
           <div>
             <div className="font-display text-aurora text-2xl leading-none">L'CHAIM BEATS</div>
             <div className="text-[10px] tracking-[0.3em] text-muted-foreground">SIMCHA • BASS • SOUL</div>

@@ -1,5 +1,9 @@
 import { signMediaUrls } from "@/lib/media-urls.functions";
-import lchaimLogo from "@/assets/lchaim-logo.png";
+import logoAsset from "@/assets/lchaim-logo-refined.png.asset.json";
+import { trackArtwork } from "@/lib/artwork";
+import { detectMediaKind } from "@/lib/media-kind";
+import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useEffect, useMemo, useRef, useState, useCallback } from "react";
@@ -37,12 +41,17 @@ const SORT_OPTIONS = [
   { key: "duration", label: "Duration", icon: TimerIcon, asc: "Longest first", desc: "Shortest first" },
   { key: "liked", label: "Favorites first", icon: HeartIcon, asc: "Favorites on top", desc: "Favorites last" },
 ] as const;
+const lchaimLogo = logoAsset.url;
 
 export const Route = createFileRoute("/_authenticated/")({
   head: () => ({
     meta: [
       { title: "L'CHAIM BEATS — Your Library" },
       { name: "description", content: "Your personal music & music-video library, synced across devices." },
+      { property: "og:title", content: "L'CHAIM BEATS — Your Library" },
+      { property: "og:description", content: "Your personal Jewish music and music-video library, synced across devices." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary_large_image" },
     ],
   }),
   component: Index,
@@ -204,14 +213,21 @@ function Index() {
   const [eqGains, setEqGains] = useState<number[]>([0, 0, 0, 0, 0]);
   const [editing, setEditing] = useState<EditingTrack>(null);
   const [showMobileMenu, setShowMobileMenu] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(() => typeof window === "undefined" || localStorage.getItem("lb-sidebar") !== "closed");
-  useEffect(() => { localStorage.setItem("lb-sidebar", sidebarOpen ? "open" : "closed"); }, [sidebarOpen]);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarReady, setSidebarReady] = useState(false);
+  useEffect(() => {
+    try { setSidebarOpen(localStorage.getItem("lb-sidebar") !== "closed"); } catch {}
+    setSidebarReady(true);
+  }, []);
+  useEffect(() => {
+    if (sidebarReady) { try { localStorage.setItem("lb-sidebar", sidebarOpen ? "open" : "closed"); } catch {} }
+  }, [sidebarOpen, sidebarReady]);
   const [artistAvatars, setArtistAvatars] = useState<Record<string, string>>({});
   // Songs show their artist's picture (first artist with a picture) as artwork.
   const tracks = useMemo(() => rawTracks.map((t) => {
     const names = (t.artist || "").split(/\s*(?:,|;|\s+&\s+|\s+feat\.?\s+|\s+ft\.?\s+)\s*/i).map((x) => x.trim()).filter(Boolean);
     const pic = names.map((n) => artistAvatars[n]).find(Boolean);
-    return pic ? { ...t, cover: pic } : t;
+    return { ...t, cover: trackArtwork(t.cover, pic) };
   }), [rawTracks, artistAvatars]);
   const artistAvatarFileRef = useRef<HTMLInputElement>(null);
   const [editingArtistAvatar, setEditingArtistAvatar] = useState<string | null>(null);
@@ -318,7 +334,7 @@ function Index() {
           if (t.storage_path && signedMap[t.storage_path]) src = signedMap[t.storage_path]!;
           return {
             id: t.id, song: t.song, artist: t.artist, album: t.album,
-            cover: t.cover ?? `https://picsum.photos/seed/${encodeURIComponent(t.song)}/600/600`,
+            cover: trackArtwork(t.cover),
             src, storage_path: t.storage_path, kind: t.kind, liked: t.liked,
             duration: t.duration, plays: t.plays,
             is_public: !!t.is_public, genre: t.genre ?? null, source_track_id: t.source_track_id ?? null,
@@ -398,7 +414,7 @@ function Index() {
   const current = tracks.find((t) => t.id === currentId) ?? null;
   const display = current ?? {
     id: "_empty", song: "Nothing playing", artist: "Upload a song or music video to start",
-    album: "", cover: "", src: "", storage_path: null, kind: "audio" as const, liked: false,
+    album: "", cover: lchaimLogo, src: "", storage_path: null, kind: "audio" as const, liked: false,
     duration: null, plays: 0, is_public: false, genre: null, source_track_id: null,
   };
   const isVideo = current?.kind === "video";
@@ -617,7 +633,7 @@ function Index() {
 
   const upload = useUploadManager({
     userId: user?.id ?? null,
-    getExisting: useCallback(() => tracksRef.current.map((t) => ({ id: t.id, song: t.song, storage_path: t.storage_path })), []),
+    getExisting: useCallback(() => tracksRef.current.map((t) => ({ id: t.id, song: t.song, artist: t.artist, kind: t.kind, storage_path: t.storage_path })), []),
     onAdded: useCallback((t: any) => {
       setTracks((prev) => [t as Track, ...prev]);
     }, []),
@@ -675,7 +691,7 @@ function Index() {
         song: row.song,
         artist: row.artist,
         album: row.album,
-        cover: row.cover ?? `https://picsum.photos/seed/${encodeURIComponent(row.song)}/600/600`,
+        cover: trackArtwork(row.cover),
         src,
         storage_path: row.storage_path,
         kind: row.kind as "audio" | "video",
@@ -834,21 +850,24 @@ function Index() {
     try { others = (await loadPublicCatalog()).filter((pt) => pt.uploader_id !== user?.id); } catch {}
     const blocked: { file: File; match: string; where: string }[] = [];
     for (const f of files) {
-      const b = findRenamedMatch(f.name, borrowed);
+      let kind: "audio" | "video";
+      try { kind = await detectMediaKind(f); }
+      catch (error) { toast.error(error instanceof Error ? error.message : "Unrecognized music or video file"); continue; }
+      const b = findRenamedMatch(f.name, borrowed, kind);
       if (b) { blocked.push({ file: f, match: b.song, where: "your library (from Public)" }); continue; }
-      const p = findRenamedMatch(f.name, others);
+      const p = findRenamedMatch(f.name, others, kind);
       if (p) blocked.push({ file: f, match: p.song, where: "Public" });
     }
     if (blocked.length === 1) {
-      const b = blocked[0]!;
-      toast.error(`"${b.file.name}" was blocked — it matches "${b.match}" already in ${b.where}.`);
+      const b = blocked[0];
+      if (b) toast.error(`"${b.file.name}" was blocked — it matches "${b.match}" already in ${b.where}.`);
     } else if (blocked.length > 1) {
       toast.error(`${blocked.length} files were blocked — they match songs already in Public or your library.`, {
         description: blocked.slice(0, 5).map((b) => `${b.file.name} → ${b.match}`).join("\n"),
       });
     }
     const ok = files.filter((f) => !blocked.some((b) => b.file === f));
-    if (ok.length) upload.addFiles(ok);
+    if (ok.length) await upload.addFiles(ok);
   };
 
   const toggleSelect = (id: string) =>
@@ -1568,19 +1587,25 @@ function Index() {
 
       {/* Sidebar */}
       <aside className={`relative z-10 hidden w-[280px] shrink-0 flex-col overflow-y-auto border-r border-border bg-panel/60 p-5 backdrop-blur-xl ${sidebarOpen ? "md:flex" : ""}`}>
-        <button onClick={() => setSidebarOpen(false)} aria-label="Hide sidebar" title="Hide sidebar"
-          className="absolute right-3 top-3 rounded-full p-1.5 text-muted-foreground transition hover:bg-secondary hover:text-[var(--aurora-2)]">
-          <PanelLeftClose className="h-4 w-4" />
-        </button>
-        <div className="mb-6 flex items-center gap-3">
-          <div className="shadow-aurora relative h-11 w-11 rounded-xl">
-            <img src={lchaimLogo} alt="L'CHAIM BEATS logo" width={44} height={44} className="h-11 w-11 rounded-xl object-cover" />
-            <span className="absolute inset-0 -z-10 animate-pulse-ring rounded-xl bg-[var(--aurora-2)]/40" />
+        <div className="mb-6 flex items-center gap-2">
+          <div className="shadow-aurora relative h-10 w-10 shrink-0 rounded-lg">
+            <img src={lchaimLogo} alt="L'CHAIM BEATS logo" width={40} height={40} className="h-10 w-10 rounded-lg object-cover" />
           </div>
-          <div>
-            <div className="font-display text-aurora text-2xl leading-none">L'CHAIM BEATS</div>
-            <div className="text-[10px] tracking-[0.3em] text-muted-foreground">SIMCHA • BASS • SOUL</div>
+          <div className="min-w-0 flex-1">
+            <div className="font-display text-aurora whitespace-nowrap text-lg leading-none">L'CHAIM BEATS</div>
+            <div className="mt-1 whitespace-nowrap text-[8px] tracking-wider text-muted-foreground">SIMCHA • BASS • SOUL</div>
           </div>
+          <TooltipProvider delayDuration={250}>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button variant="outline" size="icon" onClick={() => setSidebarOpen(false)} aria-label="Collapse sidebar" aria-expanded={sidebarOpen}
+                  className="h-9 w-9 shrink-0 rounded-lg border-border bg-secondary/40 text-muted-foreground backdrop-blur-md hover:border-ring/50 hover:bg-secondary hover:text-foreground">
+                  <PanelLeftClose />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">Collapse sidebar</TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
         </div>
 
         {user && (
@@ -1729,10 +1754,17 @@ function Index() {
       <main className="relative z-10 flex flex-1 flex-col overflow-hidden">
         <header className="flex h-20 shrink-0 items-center gap-3 border-b border-border bg-panel/40 px-5 backdrop-blur-xl md:gap-5 md:px-8">
           {!sidebarOpen && (
-            <button onClick={() => setSidebarOpen(true)} aria-label="Show sidebar" title="Show sidebar"
-              className="hidden shrink-0 rounded-full border border-border bg-secondary/60 p-2.5 transition hover:border-[var(--aurora-2)]/40 hover:text-[var(--aurora-2)] md:flex">
-              <PanelLeftOpen className="h-4 w-4" />
-            </button>
+            <TooltipProvider delayDuration={250}>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button variant="outline" size="icon" onClick={() => setSidebarOpen(true)} aria-label="Open sidebar" aria-expanded={sidebarOpen}
+                    className="hidden h-9 w-9 shrink-0 rounded-lg border-border bg-secondary/40 text-muted-foreground backdrop-blur-md hover:border-ring/50 hover:bg-secondary hover:text-foreground md:inline-flex">
+                    <PanelLeftOpen />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">Open sidebar</TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
           )}
           <div className="relative flex-1 max-w-xl">
             <Search className="absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -1786,7 +1818,7 @@ function Index() {
                     </div>
                   </div>
                 ) : (
-                  <img src={display.cover || "https://picsum.photos/seed/empty/600/600"} alt={display.song}
+                  <img src={trackArtwork(display.cover)} alt={display.song}
                     className={isFullscreen
                       ? "max-h-full max-w-full object-contain"
                       : `h-24 w-24 rounded-xl object-cover shadow-2xl ring-1 ring-[var(--aurora-2)]/30 md:h-28 md:w-28 ${playing ? "animate-float-cover" : ""}`} />
@@ -2053,7 +2085,7 @@ function Index() {
                     <div key={name} className="group relative overflow-hidden rounded-2xl border border-border bg-gradient-to-b from-card to-background text-left transition hover:-translate-y-1.5 hover:border-[var(--aurora-1)]/40 hover:shadow-[0_20px_50px_-15px_rgba(244,114,182,0.35)]">
                       <button onClick={() => setView({ type: "artist", name })} className="block w-full text-left">
                         <div className="relative aspect-square overflow-hidden">
-                          <img src={avatar || sample?.cover || "https://picsum.photos/seed/artist/600/600"} alt={name}
+                          <img src={trackArtwork(sample?.cover, avatar)} alt={name}
                             className={`h-full w-full object-cover transition duration-700 group-hover:scale-110 ${avatar ? "" : "scale-110 blur-[1px] brightness-75 group-hover:scale-125"}`} />
                           <div className="absolute inset-0 flex items-end bg-gradient-to-t from-black/90 via-black/20 to-transparent p-4">
                             {!avatar && (
@@ -2286,7 +2318,7 @@ function Index() {
         {/* Player */}
         <footer className="relative z-20 grid h-24 shrink-0 grid-cols-[1fr_auto] items-center gap-4 border-t border-border bg-panel/90 px-4 backdrop-blur-xl md:h-28 md:grid-cols-[1fr_auto_1fr] md:px-6">
           <div className="flex items-center gap-3 overflow-hidden">
-            <img src={display.cover || "https://picsum.photos/seed/empty/200/200"} alt="" className="h-14 w-14 rounded-xl object-cover ring-1 ring-border md:h-16 md:w-16" />
+            <img src={trackArtwork(display.cover)} alt="" className="h-14 w-14 rounded-xl object-cover ring-1 ring-border md:h-16 md:w-16" />
             <div className="min-w-0 flex-1 overflow-hidden">
               <div className="truncate text-sm font-bold md:text-base">{display.song}</div>
               <div className="truncate text-xs text-muted-foreground">{display.artist}</div>
