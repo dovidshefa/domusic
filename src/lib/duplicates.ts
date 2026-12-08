@@ -57,27 +57,50 @@ export function songFingerprint(raw: string): string {
   return s.replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
-/** Only the title side is a candidate; a shared artist/prefix is never a song match. */
-function titleKey(raw: string, artist?: string | null): string {
-  const parts = raw.replace(/\.[a-z0-9]{2,4}$/i, "").split(/\s[-–—|]\s|\s?[–—|]\s?/)
-    .map(songFingerprint).filter(Boolean);
-  let title = parts.length > 1 ? (parts.at(-1) ?? "") : songFingerprint(raw);
-  const artistKey = songFingerprint(artist ?? "");
-  if (artistKey && title.startsWith(`${artistKey} `)) title = title.slice(artistKey.length + 1);
-  return title;
+function parts(raw: string): string[] {
+  return raw.replace(/\.[a-z0-9]{2,4}$/i, "").split(/\s[-–—|]\s|\s?[–—|]\s?/).map(songFingerprint).filter(Boolean);
+}
+
+function cleanParts(raw: string): string[] {
+  const p = parts(raw);
+  while (p.length > 1 && /^(?:track\s*)?\d{1,3}$/.test(p[0] ?? "")) p.shift();
+  return p;
+}
+
+const GENERIC_ARTIST = /^(your upload|music video|unknown|)$/;
+
+function sameArtist(part: string, artist: string): boolean {
+  if (!artist || GENERIC_ARTIST.test(artist)) return false;
+  return part === artist || part.includes(artist) || artist.includes(part);
+}
+
+function stripArtist(title: string, artist: string): string {
+  return artist && !GENERIC_ARTIST.test(artist) && title.startsWith(`${artist} `) ? title.slice(artist.length + 1) : title;
 }
 
 export type MatchTarget = { id: string; song: string; artist?: string | null; kind?: string };
 
-/** Returns the first target that is the same song as `fileName`, even when renamed. */
+/**
+ * Returns the first target that is the same song as `fileName`, even when renamed.
+ * Every part of the name must match; a part may be dropped only when it is the known artist.
+ */
 export function findRenamedMatch<T extends MatchTarget>(fileName: string, targets: T[], kind?: "audio" | "video"): T | undefined {
+  const inc = cleanParts(fileName);
+  if (!inc.length) return undefined;
   for (const t of targets) {
     if (kind && t.kind !== kind) continue;
-    const known = titleKey(t.song, t.artist);
-    const incoming = titleKey(fileName, t.artist);
-    // Empty and generic track-number-only names aren't enough evidence to block an upload.
-    if (!known || !incoming || /^(?:track\s*)?\d+$/i.test(known)) continue;
-    if (incoming === known) return t;
+    const artist = songFingerprint(t.artist ?? "");
+    const known = cleanParts(t.song).map((x) => stripArtist(x, artist));
+    const mine = inc.map((x) => stripArtist(x, artist));
+    if (!known.length || known.every((k) => /^(?:track\s*)?\d+$/i.test(k))) continue;
+    const a = [...mine].sort().join("|"), b = [...known].sort().join("|");
+    if (a === b) return t;
+    // "Title" vs "Artist - Title" (either direction): the extra part must be this song's artist.
+    const [short, long] = mine.length < known.length ? [mine, known] : [known, mine];
+    if (short.length === 1 && long.length === 2) {
+      const i = long.indexOf(short[0] ?? "");
+      if (i >= 0 && sameArtist(long[1 - i] ?? "", artist)) return t;
+    }
   }
   return undefined;
 }

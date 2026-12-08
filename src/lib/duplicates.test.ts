@@ -27,6 +27,11 @@ describe("renamed duplicate detection", () => {
     expect(findRenamedMatch("Wedding - Dance 2.mp3", [{ id: "1", song: "Wedding - Dance 1", artist: "Band" }])).toBeUndefined();
     expect(findRenamedMatch("Track 02.mp3", [{ id: "1", song: "Track 01", artist: "Unknown" }])).toBeUndefined();
   });
+  it("does not confuse a trailing artist name with the title", () => {
+    const vids = [{ id: "k", song: "Kum Hithalech - Baruch Levine Official ברוך לוין (720p)", artist: "Music Video", kind: "video" }];
+    expect(findRenamedMatch("Shalom Aleichem - Baruch Levine Official ברוך לוין (720p).mp4", vids, "video")).toBeUndefined();
+    expect(findRenamedMatch("Miami Boys Choir - Yerushalayim.mp3", [{ id: "y", song: "Freilach Band - Yerushalayim", artist: "Mordechai Shapiro" }])).toBeUndefined();
+  });
   it("allows MP3 and MP4 with the same title but detects same-kind copies", () => {
     const songs = [{ id: "1", song: "Racheim", artist: "Shwekey", kind: "audio" }];
     expect(findRenamedMatch("Racheim.mp4", songs, "video")).toBeUndefined();

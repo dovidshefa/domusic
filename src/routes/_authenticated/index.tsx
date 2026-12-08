@@ -192,6 +192,7 @@ function Index() {
   const [showMood, setShowMood] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [bulkMenu, setBulkMenu] = useState(false);
+  const [bulkArtist, setBulkArtist] = useState<string | null>(null);
   const [visibleCount, setVisibleCount] = useState(120);
   const [loading, setLoading] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -860,10 +861,15 @@ function Index() {
     }
     if (blocked.length === 1) {
       const b = blocked[0];
-      if (b) toast.error(`"${b.file.name}" was blocked — it matches "${b.match}" already in ${b.where}.`);
+      if (b) toast.error(`"${b.file.name}" looks like "${b.match}" already in ${b.where}.`, {
+        action: { label: "Upload anyway", onClick: () => void upload.addFiles([b.file]) },
+        duration: 15000,
+      });
     } else if (blocked.length > 1) {
-      toast.error(`${blocked.length} files were blocked — they match songs already in Public or your library.`, {
+      toast.error(`${blocked.length} files were held back — they look like songs already in Public or your library.`, {
         description: blocked.slice(0, 5).map((b) => `${b.file.name} → ${b.match}`).join("\n"),
+        action: { label: "Upload anyway", onClick: () => void upload.addFiles(blocked.map((b) => b.file)) },
+        duration: 15000,
       });
     }
     const ok = files.filter((f) => !blocked.some((b) => b.file === f));
@@ -1898,12 +1904,6 @@ function Index() {
                   <Sparkles className="h-3.5 w-3.5" /> Mood Mix
                 </button>
               )}
-              {view.type === "library" && (
-                <button data-testid="find-dupes" onClick={() => setShowDupes(true)}
-                  className="flex items-center gap-2 rounded-full border border-border bg-secondary/60 px-4 py-2 text-xs font-semibold transition hover:border-[var(--aurora-2)]/40">
-                  <CheckCheck className="h-3.5 w-3.5" /> Find duplicates{dupeCount > 0 ? ` (${dupeCount})` : ""}
-                </button>
-              )}
               {view.type !== "artists" && !isPublicView && (
                 <button
                   onClick={() => { setSelectMode((s) => !s); setSelected([]); setBulkMenu(false); }}
@@ -1954,6 +1954,35 @@ function Index() {
                       <Plus className="h-3 w-3" /> New playlist
                     </button>
                   </div>
+                )}
+              </div>
+              <div className="relative">
+                <button data-testid="bulk-artist" onClick={() => setBulkArtist((v) => (v === null ? "" : null))} disabled={selected.length === 0}
+                  className="flex items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-[11px] font-semibold hover:text-[var(--aurora-2)] disabled:opacity-40">
+                  <Mic2 className="h-3.5 w-3.5" /> Set artist
+                </button>
+                {bulkArtist !== null && (
+                  <form onSubmit={async (e) => {
+                      e.preventDefault();
+                      const name = bulkArtist.trim();
+                      if (!name) return;
+                      const n = selected.length;
+                      await assignTracksToArtist(selected, name);
+                      setBulkArtist(null);
+                      toast.success(`${n} ${n === 1 ? "song" : "songs"} set to ${name}`);
+                    }}
+                    className="absolute left-0 top-10 z-40 w-64 space-y-2 rounded-xl border border-border bg-panel/95 p-3 shadow-2xl backdrop-blur-xl">
+                    <div className="text-[10px] font-bold tracking-widest text-muted-foreground">SET ARTIST FOR {selected.length} SONG{selected.length !== 1 ? "S" : ""}</div>
+                    <input autoFocus list="bulk-artist-names" value={bulkArtist} onChange={(e) => setBulkArtist(e.target.value)} placeholder="Pick or type an artist"
+                      aria-label="Artist name" className="w-full rounded-lg border border-border bg-background/60 px-3 py-2 text-xs outline-hidden focus:border-[var(--aurora-2)]" />
+                    <datalist id="bulk-artist-names">
+                      {[...new Set(tracks.flatMap((t) => splitArtists(t.artist)))].filter((a) => !/^(your upload|music video|unknown)$/i.test(a)).sort().map((a) => <option key={a} value={a} />)}
+                    </datalist>
+                    <div className="flex justify-end gap-2">
+                      <button type="button" onClick={() => setBulkArtist(null)} className="rounded-full px-3 py-1.5 text-[11px] text-muted-foreground hover:text-foreground">Cancel</button>
+                      <button type="submit" disabled={!bulkArtist.trim()} className="bg-aurora rounded-full px-3.5 py-1.5 text-[11px] font-bold text-primary-foreground disabled:opacity-40">Save</button>
+                    </div>
+                  </form>
                 )}
               </div>
               <button onClick={() => downloadTracks(selected)} disabled={selected.length === 0}
